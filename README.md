@@ -25,20 +25,6 @@ json_parse [<strict>]
 
 And reference variables via `{json.*}` placeholders. Where `*` can get as deep as possible. e.g. `{json.items.0.label}`
 
-#### Example
-
-Run a [command](https://github.com/abiosoft/caddy-exec) only if the github webhook is a push on main branch.
-
-```
-@webhook {
-    expression {json.ref}.endsWith('/main')
-}
-route {
-    json_parse # enable json parser
-    exec @webhook git pull origin main
-}
-```
-
 ### JSON
 
 `json_parse` can be part of any route as an handler
