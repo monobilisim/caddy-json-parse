@@ -1,0 +1,100 @@
+# Caddy + json_parse: every rule in one file, all served at the same time.
+# Ports are pod-internal only (nothing is published to the host).
+#   8080 lenient + respond      8081 lenient + reverse_proxy
+#   8082 strict  + respond      8083 strict  + reverse_proxy
+#   8090 webhook router relaying WhatsApp Business Manager webhooks (all values are fake)
+# Upstreams are the runner's echo servers: A=127.0.0.1:9000, B=127.0.0.1:9001.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	route {
+		json_parse
+		respond "user={json.user.name}" 200
+	}
+}
+
+:8081 {
+	route {
+		json_parse
+		reverse_proxy 127.0.0.1:9000 {
+			header_up X-Json-User "{json.user.name}"
+		}
+	}
+}
+
+:8082 {
+	route {
+		json_parse strict
+		respond "user={json.user.name}" 200
+	}
+}
+
+:8083 {
+	route {
+		json_parse strict
+		reverse_proxy 127.0.0.1:9000 {
+			header_up X-Json-User "{json.user.name}"
+		}
+	}
+}
+
+:8090 {
+	handle_path /webhook {
+		route {
+			# 1) Meta subscription handshake (token comes from the environment)
+			@verify {
+				method GET
+				query hub.mode=subscribe hub.verify_token={$TOKEN}
+			}
+			# {query.*} shortcut fails on dotted names like hub.challenge
+			respond @verify "{http.request.uri.query.hub.challenge}" 200
+
+			@get method GET
+			respond @get "Forbidden" 403
+
+			# 2) Only JSON bodies get to json_parse
+			@not_json not header Content-Type application/json*
+			respond @not_json "Unsupported Media Type" 415
+
+			# 3) json_parse holds the whole body in memory, so cap its size
+			request_body {
+				max_size 1MB
+			}
+
+			# 4) Parse; strict answers 400 for broken or empty JSON
+			json_parse strict
+
+			@wrong_object not vars {json.object} whatsapp_business_account
+			respond @wrong_object "Unexpected object" 422
+
+			# 5) Delivery/read receipts: acknowledge without forwarding
+			@status_only vars {json.entry.0.changes.0.value.statuses.0.status} sent delivered read failed
+			respond @status_only "ack" 200
+
+			# 6) Route by the receiving phone number
+			@line_a vars {json.entry.0.changes.0.value.metadata.display_phone_number} 15550000001
+			rewrite @line_a /callback
+			reverse_proxy @line_a 127.0.0.1:9000 {
+				header_up X-Phone {json.entry.0.changes.0.value.metadata.display_phone_number}
+				header_up X-Msg-Type {json.entry.0.changes.0.value.messages.0.type}
+				header_up X-From {json.entry.0.changes.0.value.messages.0.from}
+			}
+
+			@line_b vars {json.entry.0.changes.0.value.metadata.display_phone_number} 15550000002
+			rewrite @line_b /hooks/+15550000002
+			reverse_proxy @line_b 127.0.0.1:9001 {
+				header_up X-Phone {json.entry.0.changes.0.value.metadata.display_phone_number}
+				header_up X-Msg-Type {json.entry.0.changes.0.value.messages.0.type}
+			}
+
+			respond "No target configured for this display_phone_number" 404
+		}
+	}
+
+	# everything else -> default app (A)
+	reverse_proxy 127.0.0.1:9000
+}

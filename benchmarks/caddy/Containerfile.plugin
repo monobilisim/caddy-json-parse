@@ -1,0 +1,19 @@
+# Caddy + json_parse built from the LOCAL project (build context = repo root),
+# so uncommitted changes are benchmarked too.
+ARG GO_VERSION=1.26
+ARG CADDY_VERSION=2.11.9
+
+FROM docker.io/library/golang:${GO_VERSION}-alpine AS build
+ARG CADDY_VERSION
+RUN apk add --no-cache git
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
+COPY . /src
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd /tmp && xcaddy build v${CADDY_VERSION} \
+      --with github.com/monobilisim/caddy-json-parse=/src \
+      --output /caddy
+
+FROM docker.io/library/caddy:${CADDY_VERSION}-alpine
+COPY --from=build /caddy /usr/bin/caddy
+RUN caddy list-modules | grep -qx 'http.handlers.json_parse'

@@ -1,0 +1,31 @@
+# Official Caddy (no plugin). Same endpoints as plugin.caddyfile on 70xx,
+# without json_parse, so both containers get identical traffic.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:7080 {
+	respond "user=static" 200
+}
+
+:7081 {
+	reverse_proxy 127.0.0.1:9000
+}
+
+:7082 {
+	respond "user=static" 200
+}
+
+:7083 {
+	reverse_proxy 127.0.0.1:9000
+}
+
+:7090 {
+	handle_path /webhook {
+		rewrite * /callback
+		reverse_proxy 127.0.0.1:9000
+	}
+	reverse_proxy 127.0.0.1:9000
+}

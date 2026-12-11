@@ -1,0 +1,5 @@
+# build context is the repo root; only send the Go module
+*
+!go.mod
+!go.sum
+!*.go
